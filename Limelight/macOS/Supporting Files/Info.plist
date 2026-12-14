@@ -15,7 +15,7 @@
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundleDisplayName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>$(ML_APP_DISPLAY_NAME)</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -55,13 +55,15 @@
 	<string>$(SPARKLE_ED_PUBLIC_KEY)</string>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
+	<key>MLAppDataFolderName</key>
+	<string>$(ML_APP_DATA_FOLDER)</string>
 	<key>NSMainStoryboardFile</key>
 	<string>Main</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>SMPrivilegedExecutables</key>
 	<dict>
-		<key>std.skyhua.MoonlightMacEnhanced.AwdlPrivilegedHelper</key>
+		<key>$(PRODUCT_BUNDLE_IDENTIFIER).AwdlPrivilegedHelper</key>
 		<string>identifier &quot;$(PRODUCT_BUNDLE_IDENTIFIER).AwdlPrivilegedHelper&quot; and anchor apple generic and certificate leaf[subject.CN] = &quot;$(EXPANDED_CODE_SIGN_IDENTITY_NAME)&quot; and certificate 1[field.1.2.840.113635.100.6.2.1] exists</string>
 	</dict>
 </dict>

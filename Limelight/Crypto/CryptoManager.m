@@ -233,7 +233,7 @@ static NSData* p12 = nil;
     NSURL *support = [[NSFileManager defaultManager] URLForDirectory:NSApplicationSupportDirectory
                                                           inDomain:NSUserDomainMask
                                                  appropriateForURL:nil create:YES error:nil];
-    NSURL *directory = [[support URLByAppendingPathComponent:@"Moonlight" isDirectory:YES]
+    NSURL *directory = [[support URLByAppendingPathComponent:MLAppDataFolderName() isDirectory:YES]
                         URLByAppendingPathComponent:@"Identity" isDirectory:YES];
     if (directory == nil || ![[NSFileManager defaultManager] createDirectoryAtURL:directory
                                                 withIntermediateDirectories:YES

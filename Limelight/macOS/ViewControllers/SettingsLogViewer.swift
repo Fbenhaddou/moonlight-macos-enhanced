@@ -654,7 +654,7 @@ private struct DebugLogViewer: View {
     self.onClose = onClose
     let baseDir = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?
       .appendingPathComponent("Logs", isDirectory: true)
-      .appendingPathComponent("Moonlight", isDirectory: true)
+      .appendingPathComponent(MLAppDataFolderName(), isDirectory: true)
       ?? URL(fileURLWithPath: NSTemporaryDirectory())
     let fallbackRaw = baseDir.appendingPathComponent("moonlight-debug.log")
     let fallbackCurated = baseDir.appendingPathComponent("moonlight-debug-curated.log")

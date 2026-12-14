@@ -43,4 +43,9 @@ BOOL LoggerWouldLog(LogLevel level);
 // automatically. Safe to call from any thread, including the logging queue (then it is a no-op).
 void LoggerFlush(void);
 
+// Name of this build's folders under ~/Library/Application Support and ~/Library/Logs ("Moonlight", or
+// "Moonlight Dev" for Debug builds), from the Info.plist key MLAppDataFolderName. Lets a development build
+// run next to the installed app without sharing its hosts, pairing identity or logs.
+NSString *MLAppDataFolderName(void);
+
 #endif

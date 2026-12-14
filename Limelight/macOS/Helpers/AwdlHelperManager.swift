@@ -371,8 +371,10 @@ final class AwdlHelperManager: NSObject, ObservableObject {
         for name in (try? fileManager.contentsOfDirectory(atPath: "/Library/LaunchDaemons")) ?? [] where name.hasSuffix(".plist") {
             labels.insert(String(name.dropLast(".plist".count)))
         }
+        // The shipping app and its "Moonlight Dev" Debug build each keep their own helper; neither is stale.
+        let siblings: Set<String> = [helperFallbackLabel, "std.skyhua.MoonlightMacEnhanced.dev" + helperSuffix]
         return labels.filter { label in
-            label.hasSuffix(helperSuffix) && label != own && label.count > helperSuffix.count
+            label.hasSuffix(helperSuffix) && label != own && !siblings.contains(label) && label.count > helperSuffix.count
                 && label.unicodeScalars.allSatisfy { allowed.contains($0) }
         }.sorted()
     }

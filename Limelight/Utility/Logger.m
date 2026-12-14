@@ -511,7 +511,7 @@ static NSString *EnsureLogDirectoryPath(void) {
         return nil;
     }
 
-    NSString *logDir = [libraryPath stringByAppendingPathComponent:@"Logs/Moonlight"];
+    NSString *logDir = [[libraryPath stringByAppendingPathComponent:@"Logs"] stringByAppendingPathComponent:MLAppDataFolderName()];
     NSError *dirError = nil;
     [[NSFileManager defaultManager] createDirectoryAtPath:logDir withIntermediateDirectories:YES attributes:nil error:&dirError];
     if (dirError != nil) {
@@ -1204,4 +1204,19 @@ void LogTagv(LogLevel level, NSString* tag, NSString* fmt, va_list args) {
         return;
     }
     LoggerEnqueue(level, tag, message);
+}
+
+NSString *MLAppDataFolderName(void) {
+    static NSString *name;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        id value = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"MLAppDataFolderName"];
+        NSString *candidate = [value isKindOfClass:[NSString class]] ? [(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet] : nil;
+        // Only a plain folder name; anything else (unset build setting, a path) falls back to the shipping folder.
+        if (candidate.length == 0 || [candidate containsString:@"/"] || [candidate hasPrefix:@"."] || [candidate containsString:@"$("]) {
+            candidate = @"Moonlight";
+        }
+        name = [candidate copy];
+    });
+    return name;
 }

@@ -451,7 +451,7 @@ enum DeckFactsStore {
 
   static func iconImageURL(_ uuid: String) -> URL {
     let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
-    return base.appendingPathComponent("Moonlight/HostIcons/\(uuid).png")
+    return base.appendingPathComponent(MLAppDataFolderName(), isDirectory: true).appendingPathComponent("HostIcons/\(uuid).png")
   }
 
   /// What a Foundation Sunshine host reports in /serverinfo (FsCapabilityVersion and friends).
