@@ -97,6 +97,7 @@ struct AppView: View {
         if settingsModel.awdlStabilityHelperEnabled {
           AwdlHelperStatusRow()
         }
+        AwdlStaleHelperRow()
         SettingsRow(title: "Input Monitoring", detail: "Input Monitoring purpose") {
           Button(languageManager.localize("Open Settings")) {
             InputMonitoringPermissionManager.sharedManager.openSystemPreferences()
@@ -178,6 +179,32 @@ private struct AwdlHelperStatusRow: View {
         }
       }
       .onAppear { awdl.refreshAuthorizationStatus() }
+    }
+  }
+}
+
+/// An AWDL helper of another Moonlight build (std.skyhua.MoonlightMac...) is still installed and running: says so and
+/// offers to remove it. Shown only while there is one.
+private struct AwdlStaleHelperRow: View {
+  @ObservedObject private var languageManager = LanguageManager.shared
+  @ObservedObject private var awdl = AwdlHelperManager.sharedManager
+
+  var body: some View {
+    if !awdl.staleHelperLabels.isEmpty {
+      SettingsRow(title: "Old AWDL Helper", detail: "Old AWDL Helper detail") {
+        VStack(alignment: .trailing, spacing: 4) {
+          Button(languageManager.localize("Remove")) {
+            awdl.removeStaleHelpers()
+          }
+          .controllerButtonStyle(.bordered)
+          .disabled(awdl.isWorking)
+          Text(verbatim: awdl.staleHelperLabels.joined(separator: "\n"))
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+      }
     }
   }
 }
