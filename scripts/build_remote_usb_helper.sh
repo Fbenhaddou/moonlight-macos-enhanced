@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+# Xcode runs build phases with a minimal PATH (no Homebrew), so find cmake where Homebrew puts it.
+PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+export PATH
+
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 project_dir=$(CDPATH= cd -- "$script_dir/.." && pwd)
 build_dir=${REMOTE_USB_BUILD_DIR:-"$project_dir/RemoteUSB/build"}

@@ -122,6 +122,13 @@ BOOL MLAppleDolbyVisionDirectSurfaceAvailable(unsigned int targetDisplayID);
 // returns NO / the not-connected code once the session is not started or -terminate ran.
 - (BOOL)requestIdrFrame;
 - (BOOL)getEstimatedRtt:(uint32_t *)rtt variance:(uint32_t *)rttVariance;
+// Milliseconds since the control channel (ENet) last received anything from the host, -1 when unknown
+// (not connected, no ENet, or the session is gone). ENet pings are acknowledged by the host, so this stays
+// small while the host is alive even when it sends no video (a static screen).
+- (int64_t)controlLastReceiveAgeMs;
+// The address the stream actually connected to (what the host sees as this client's peer), as an IP literal:
+// "192.168.1.5" or "2001:db8::5". nil before the connection resolved it, and for a scoped (link-local) IPv6 address.
+- (NSString *)streamRemoteAddressLiteral;
 - (BOOL)hostDisplayHdrEnabled;
 - (int)negotiatedDynamicHdrFormat;
 - (int)negotiatedDynamicHdrFallback;

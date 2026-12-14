@@ -883,18 +883,68 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         [self.streamHealthTimer invalidate];
         self.streamHealthTimer = nil;
     }
+    if (self.wifiHealthStarted) {
+        self.wifiHealthStarted = NO;
+        [[MLWifiHealth shared] endStream];
+    }
+    self.wifiLastSample = nil;
 }
 
 - (void)startStreamHealthDiagnostics {
     [self stopStreamHealthDiagnostics];
     [self resetStreamHealthDiagnostics];
     Log(LOG_I, @"[diag] Stream health diagnostics started");
+    self.wifiHealthTicks = 0;
+    self.wifiWeakSignalNoticeShown = NO;
+    self.wifiAwdlHintChecked = NO;
+    if (!self.wifiHealthStarted) {
+        self.wifiHealthStarted = YES;
+        [[MLWifiHealth shared] beginStream];
+    }
     self.streamHealthTimer = [NSTimer timerWithTimeInterval:1.0
                                                      target:self
                                                    selector:@selector(pollStreamHealthDiagnostics:)
                                                    userInfo:nil
                                                     repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.streamHealthTimer forMode:NSRunLoopCommonModes];
+}
+
+// Main thread, once a second from the stream health timer. The stream's Wi-Fi link for the overlay, a log line every
+// 10 s with the scan and roam events of that interval, a warning on a weak 6 GHz link, and once per stream a hint when
+// the AWDL helper is off while the stream runs over Wi-Fi.
+- (void)pollWifiHealth {
+    NSString *streamAddress = [self.streamMan.connection streamRemoteAddressLiteral];
+    MLWifiHealthSample *sample = streamAddress.length > 0 ? [[MLWifiHealth shared] sampleForStreamAddress:streamAddress] : nil;
+    self.wifiLastSample = sample;
+    self.wifiHealthTicks += 1;
+
+    if (sample != nil && !self.wifiAwdlHintChecked) {
+        self.wifiAwdlHintChecked = YES;
+        Log(LOG_I, @"[wifi] stream runs over Wi-Fi: %@ awdlHelper=%@", sample.logDescription,
+            [SettingsClass awdlStabilityHelperEnabled] ? @"on" : @"off");
+        static NSString *const kAwdlHintCountKey = @"networkCompatibility.awdlHelperWifiHintCount";
+        NSInteger shown = [[NSUserDefaults standardUserDefaults] integerForKey:kAwdlHintCountKey];
+        if (![SettingsClass awdlStabilityHelperEnabled] && shown < 3) {
+            [[NSUserDefaults standardUserDefaults] setInteger:shown + 1 forKey:kAwdlHintCountKey];
+            [self showNotification:MLString(@"Wi-Fi stream: turning on the AWDL Stability Helper (Settings > Application) can remove periodic latency spikes.", nil)
+                        forSeconds:6.0];
+        }
+    }
+
+    if (sample != nil && (self.wifiHealthTicks % 10) == 0) {
+        NSInteger scans = 0, roams = 0;
+        [[MLWifiHealth shared] takeEventCounts:&scans roams:&roams];
+        Log(sample.isWeak || roams > 0 ? LOG_W : LOG_I, @"[wifi] %@ scans=%ld roams=%ld (last 10 s)%@",
+            sample.logDescription, (long)scans, (long)roams, sample.isWeak ? @" WEAK SIGNAL" : @"");
+    }
+
+    if (sample != nil && sample.isWeak && sample.is6GHz && !self.wifiWeakSignalNoticeShown) {
+        self.wifiWeakSignalNoticeShown = YES;
+        Log(LOG_W, @"[wifi] weak 6 GHz signal (%ld dBm): the Wi-Fi firmware scans for another access point about every 20 s, each scan a latency spike",
+            (long)sample.rssi);
+        [self showNotification:[NSString stringWithFormat:MLString(@"Weak 6 GHz Wi-Fi signal (%ld dBm): expect a latency spike about every 20 s. Move closer to the router or use 80 MHz width.", nil), (long)sample.rssi]
+                    forSeconds:6.0];
+    }
 }
 
 - (void)attemptAdaptiveMitigationForDropRate:(float)dropRate {
@@ -959,22 +1009,42 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
 }
 
 - (void)startAdaptiveBitrateIfEnabled {
-    [self stopAdaptiveBitrate];
+    // a controller left from the previous stream must not tell the host "disable": that would reach this new session
+    [self stopAdaptiveBitrateForReconnect];
 
     StreamConfiguration *config = self.streamMan.streamConfiguration;
     if (config == nil || !config.enableAdaptiveBitrate) {
         return;
     }
 
-    HttpManager *hMan = [[HttpManager alloc] initWithHost:config.host uniqueId:[IdManager getUniqueId] serverCert:config.serverCert];
+    // The host finds the session of an /api/abr request by the request's source address, which must be the stream's
+    // own peer address. A name (Sheep.local) or a second address of the host can be reached over another route or
+    // address family than the stream, and the host then answers 400 "No active streaming session for this client".
+    // Ask the address the stream connected to, on the port the configured address carries.
+    NSString *abrHost = config.host;
+    NSString *streamAddress = [self.streamMan.connection streamRemoteAddressLiteral];
+    if (streamAddress.length > 0) {
+        NSString *configuredPort = nil;
+        [Utils parseAddress:config.host intoHost:nil andPort:&configuredPort];
+        NSString *literal = [streamAddress containsString:@":"] ? [NSString stringWithFormat:@"[%@]", streamAddress] : streamAddress;
+        abrHost = configuredPort.length > 0 ? [NSString stringWithFormat:@"%@:%@", literal, configuredPort] : literal;
+    }
+    Log(LOG_I, @"[abr] host address for /api/abr: %@ (stream configured with %@)", abrHost, config.host);
+    HttpManager *hMan = [[HttpManager alloc] initWithHost:abrHost uniqueId:[IdManager getUniqueId] serverCert:config.serverCert];
     self.adaptiveBitrateController = [[MLAdaptiveBitrateController alloc] initWithHttpManager:hMan
                                                                            initialBitrateKbps:config.bitRate
                                                                                   ceilingKbps:config.probedBitrateCeilingKbps];
+    self.adaptiveBitrateController.hostKey = self.app.host.uuid ?: @"";
     [self.adaptiveBitrateController start];
 }
 
 - (void)stopAdaptiveBitrate {
     [self.adaptiveBitrateController stop];
+    self.adaptiveBitrateController = nil;
+}
+
+- (void)stopAdaptiveBitrateForReconnect {
+    [self.adaptiveBitrateController stopForReconnect];
     self.adaptiveBitrateController = nil;
 }
 
@@ -1124,6 +1194,7 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         return;
     }
 
+    [self pollWifiHealth];
     [self publishPerformanceDiagnosticsSnapshot];
     [self pollClientSdrWhite];
     VideoStats stats = self.streamMan.connection.renderer.videoStats;
@@ -1281,7 +1352,35 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         }
     }
 
+    // A host with a static screen (nothing moves, no input) sends no video at all, which looks the same as a dead
+    // video path from here. Tell them apart before reconnecting: the control channel's ENet pings are acknowledged by
+    // a live host, and a broken path leaves partly received frames behind. A live control channel with no partial
+    // frames is a static screen; the IDR requests above keep asking for a picture. Only a stall that outlasts
+    // kPayloadStallStaticCapSec with a live host is treated as a stuck encoder.
+    static const int64_t kPayloadStallControlAliveMs = 3000;
+    static const NSUInteger kPayloadStallStaticCapSec = 120;
+    BOOL payloadStallLooksStatic = NO;
+    if (self.streamHealthNoPayloadStreak >= kPayloadStallReconnectThreshold && self.streamMan.connection) {
+        const int64_t controlAgeMs = [self.streamMan.connection controlLastReceiveAgeMs];
+        MLVideoDiagnosticSnapshot stallSnapshot;
+        const BOOL haveSnapshot = [self.streamMan.connection getVideoDiagnosticSnapshot:&stallSnapshot];
+        const BOOL controlAlive = controlAgeMs >= 0 && controlAgeMs < kPayloadStallControlAliveMs;
+        const BOOL noPartialFrames = haveSnapshot && stallSnapshot.videoPendingFecBlocks == 0;
+        payloadStallLooksStatic = controlAlive && noPartialFrames &&
+                                  self.streamHealthNoPayloadStreak < kPayloadStallStaticCapSec;
+        if (payloadStallLooksStatic &&
+            (self.streamHealthNoPayloadStreak == kPayloadStallReconnectThreshold || self.streamHealthNoPayloadStreak % 30 == 0)) {
+            Log(LOG_I, @"[diag] Payload stall %lus with a live control channel (last rx %lldms ago) and no partial frames: static screen, no reconnect",
+                (unsigned long)self.streamHealthNoPayloadStreak, (long long)controlAgeMs);
+        } else if (!payloadStallLooksStatic && self.streamHealthNoPayloadStreak == kPayloadStallReconnectThreshold) {
+            Log(LOG_W, @"[diag] Payload stall %lus: control last rx %lldms ago, pending FEC blocks %u: treating as a broken video path",
+                (unsigned long)self.streamHealthNoPayloadStreak, (long long)controlAgeMs,
+                haveSnapshot ? (unsigned int)stallSnapshot.videoPendingFecBlocks : 0u);
+        }
+    }
+
     if (self.streamHealthNoPayloadStreak >= kPayloadStallReconnectThreshold &&
+        !payloadStallLooksStatic &&
         self.shouldAttemptReconnect &&
         !self.reconnectInProgress &&
         !self.stopStreamInProgress &&
@@ -1813,6 +1912,9 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
     }
 
     Log(LOG_I, @"[diag] Reconnect requested: reason=%@", reason ?: @"unknown");
+    // The old stream's ABR loop must end here: it outlived reconnects (the old connection's termination callback does
+    // not come), raced the new stream's loop and re-applied the old range to the new session.
+    [self stopAdaptiveBitrateForReconnect];
     self.reconnectAttemptCount += 1;
     NSString *msg = [NSString stringWithFormat:MLString(@"Reconnecting… (%ld)", nil), (long)self.reconnectAttemptCount];
     [self showReconnectOverlayWithMessage:msg];
@@ -2030,6 +2132,12 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
     om.transportMs = transportOneWayMs;
     om.transportAvailable = hasTransportEstimate;
     om.noPayloadStreakSeconds = (NSInteger)self.streamHealthNoPayloadStreak;
+    MLWifiHealthSample *wifi = self.wifiLastSample;
+    if (wifi != nil) {
+        om.wifiRssi = wifi.rssi;
+        om.wifiBand = wifi.band;
+        om.wifiWeak = wifi.isWeak;
+    }
     om.frozenStatsStreakSeconds = (NSInteger)self.streamHealthFrozenStatsStreak;
     om.elapsedSeconds = self.streamStartDate ? [[NSDate date] timeIntervalSinceDate:self.streamStartDate] : -1;
     NSString *routeAddress = [self currentPreferredAddressForStatus];

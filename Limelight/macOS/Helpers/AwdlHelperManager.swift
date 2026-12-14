@@ -146,6 +146,9 @@ final class AwdlHelperManager: NSObject, ObservableObject {
     @Published private(set) var lastErrorMessage: String = ""
     /// The system's authorization dialog is up, or the self-check is running.
     @Published private(set) var isWorking: Bool = false
+    /// AWDL helpers of other Moonlight builds still installed (an older std.skyhua.MoonlightMac one kept running next to
+    /// this build's helper in the 1.3.9 diagnosis). Their labels, sorted; empty when there are none.
+    @Published private(set) var staleHelperLabels: [String] = []
 
     private static let installAnsweredKey = "networkCompatibility.awdlHelperSetupAnswered"
     private static let updatePromptedBuildKey = "networkCompatibility.awdlHelperUpdatePromptedBuild"
@@ -310,6 +313,15 @@ final class AwdlHelperManager: NSObject, ObservableObject {
     }
 
     private func refreshLocked() {
+        let stale = Self.findStaleHelperLabels()
+        DispatchQueue.main.async {
+            if self.staleHelperLabels != stale {
+                if !stale.isEmpty {
+                    self.logInfo("[diag] AWDL helper of another Moonlight build installed: \(stale.joined(separator: ", "))")
+                }
+                self.staleHelperLabels = stale
+            }
+        }
         let snapshot = probe.interfaceSnapshot()
         let status: AwdlHelperStatus
         if !snapshot.present {
@@ -342,6 +354,69 @@ final class AwdlHelperManager: NSObject, ObservableObject {
         DispatchQueue.main.async {
             if self.status != status { self.status = status }
             if self.lastErrorMessage != message { self.lastErrorMessage = message }
+        }
+    }
+
+    // MARK: Helpers of other builds
+
+    /// "<bundle id>.AwdlPrivilegedHelper" files and launchd plists that are not this build's. Only names made of
+    /// bundle-identifier characters are returned: each one goes into the removal script.
+    static func findStaleHelperLabels(fileManager: FileManager = .default) -> [String] {
+        let own = helperLabel()
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
+        var labels = Set<String>()
+        for name in (try? fileManager.contentsOfDirectory(atPath: "/Library/PrivilegedHelperTools")) ?? [] {
+            labels.insert(name)
+        }
+        for name in (try? fileManager.contentsOfDirectory(atPath: "/Library/LaunchDaemons")) ?? [] where name.hasSuffix(".plist") {
+            labels.insert(String(name.dropLast(".plist".count)))
+        }
+        // The shipping app and its "Moonlight Dev" Debug build each keep their own helper; neither is stale.
+        let siblings: Set<String> = [helperFallbackLabel, "std.skyhua.MoonlightMacEnhanced.dev" + helperSuffix]
+        return labels.filter { label in
+            label.hasSuffix(helperSuffix) && label != own && !siblings.contains(label) && label.count > helperSuffix.count
+                && label.unicodeScalars.allSatisfy { allowed.contains($0) }
+        }.sorted()
+    }
+
+    /// Stops and deletes the helpers in `staleHelperLabels` (one administrator authorization). `completion` runs on the
+    /// main thread with whether they are gone.
+    func removeStaleHelpers(_ completion: ((Bool) -> Void)? = nil) {
+        let labels = Self.findStaleHelperLabels()
+        guard !labels.isEmpty else {
+            DispatchQueue.main.async { completion?(true) }
+            return
+        }
+        DispatchQueue.main.async {
+            self.isWorking = true
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        installQueue.async {
+            var lines = ["set -u"]
+            for label in labels {
+                lines.append("/bin/launchctl bootout system/\(self.shellQuote(label)) >/dev/null 2>&1 || true")
+                lines.append("/bin/rm -f \(self.shellQuote("/Library/PrivilegedHelperTools/" + label)) \(self.shellQuote("/Library/LaunchDaemons/" + label + ".plist"))")
+            }
+            let command = "/bin/sh -c " + self.shellQuote(lines.joined(separator: "; "))
+            self.logInfo("[diag] removing AWDL helpers of other builds: \(labels.joined(separator: ", "))")
+            let prompt = LanguageManager.shared.localize("AWDL Old Helper Remove Prompt")
+            let appleScript =
+                "do shell script \"\(Self.escapeForAppleScript(command))\" with prompt \"\(Self.escapeForAppleScript(prompt))\" with administrator privileges"
+            let run = AwdlRuntimeProbe.run("/usr/bin/osascript", ["-e", appleScript], timeout: 120)
+            let result = AwdlAdminPromptResult.classify(
+                terminationStatus: run.status,
+                output: run.stderr.isEmpty ? run.stdout : run.stderr)
+            let remaining = Self.findStaleHelperLabels()
+            if result == .succeeded && remaining.isEmpty {
+                self.logInfo("[diag] AWDL helpers of other builds removed")
+            } else if result != .cancelled {
+                self.logWarning("[diag] removing AWDL helpers of other builds: \(result), still installed: \(remaining.joined(separator: ", "))")
+            }
+            DispatchQueue.main.async {
+                self.staleHelperLabels = remaining
+                self.isWorking = false
+                completion?(remaining.isEmpty)
+            }
         }
     }
 

@@ -307,6 +307,10 @@ private struct SettingsSidebar: View {
     SettingsSearchIndex.entries.filter { $0.matches(query, languageManager: languageManager) }
   }
 
+  private var isSearching: Bool {
+    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
+
   private func panes(in category: String) -> [SettingsPaneType] {
     filteredPanes.filter { $0.categoryKey == category }
   }
@@ -317,55 +321,50 @@ private struct SettingsSidebar: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
 
-      if query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        List(selection: Binding<SettingsPaneType?>(
-          get: { selection },
-          set: { if let value = $0 { selection = value } }
-        )) {
+      // One List carries the search field for both states. Swapping between two Lists (one for the panes, one for the
+      // results), each with its own .searchable, rebuilt the field on the first typed character and it lost focus.
+      List(selection: Binding<SettingsPaneType?>(
+        get: { isSearching ? nil : selection },
+        set: { if let value = $0 { selection = value } }
+      )) {
+        if !isSearching {
           SettingsSidebarCategory(titleKey: "Media", panes: panes(in: "Media"), selection: $selection)
           SettingsSidebarCategory(titleKey: "Input & Devices", panes: panes(in: "Input & Devices"), selection: $selection)
           SettingsSidebarCategory(titleKey: "Application", panes: panes(in: "Application"), selection: $selection)
-        }
-        .listStyle(.sidebar)
-        .searchable(text: $query, placement: .sidebar, prompt: languageManager.localize("Search Settings"))
-        .controllerSearchFocus()
-      } else {
-        List {
-          if searchResults.isEmpty {
-            SettingsEmptySearchView()
-          } else {
-            Section(languageManager.localize("Settings")) {
-              ForEach(searchResults) { result in
-                Button {
-                  selection = result.pane
-                  SettingsSearchNavigator.shared.navigate(to: result)
-                  query = ""
-                } label: {
-                  VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 7) {
-                      Image(systemName: result.pane.symbol)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(result.pane.color)
-                      Text(languageManager.localize(result.titleKey))
-                    }
-                    Text("\(languageManager.localize(result.pane.titleKey)) · \(languageManager.localize(result.sectionKey))")
-                      .font(.caption)
-                      .foregroundStyle(.secondary)
-                      .lineLimit(1)
+        } else if searchResults.isEmpty {
+          SettingsEmptySearchView()
+        } else {
+          Section(languageManager.localize("Settings")) {
+            ForEach(searchResults) { result in
+              Button {
+                selection = result.pane
+                SettingsSearchNavigator.shared.navigate(to: result)
+                query = ""
+              } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                  HStack(spacing: 7) {
+                    Image(systemName: result.pane.symbol)
+                      .symbolRenderingMode(.hierarchical)
+                      .foregroundStyle(result.pane.color)
+                    Text(languageManager.localize(result.titleKey))
                   }
-                  .frame(maxWidth: .infinity, alignment: .leading)
-                  .contentShape(Rectangle())
+                  Text("\(languageManager.localize(result.pane.titleKey)) · \(languageManager.localize(result.sectionKey))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 }
-                .controllerButtonStyle(.plain)
-                .padding(.vertical, 3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
               }
+              .controllerButtonStyle(.plain)
+              .padding(.vertical, 3)
             }
           }
         }
-        .listStyle(.sidebar)
-        .searchable(text: $query, placement: .sidebar, prompt: languageManager.localize("Search Settings"))
-        .controllerSearchFocus()
       }
+      .listStyle(.sidebar)
+      .searchable(text: $query, placement: .sidebar, prompt: languageManager.localize("Search Settings"))
+      .controllerSearchFocus()
     }
     .background(.thinMaterial)
   }

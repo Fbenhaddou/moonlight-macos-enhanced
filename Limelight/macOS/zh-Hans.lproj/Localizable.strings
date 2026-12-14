@@ -1875,6 +1875,7 @@
 "ov.group.pipeline" = "管线";
 "ov.field.elapsed" = "串流时长";
 "ov.field.route" = "线路";
+"ov.field.wifi" = "Wi-Fi";
 "ov.field.quality" = "画质";
 "ov.field.resolution" = "分辨率";
 "ov.field.codec" = "编码";
@@ -2260,3 +2261,12 @@
 "No administrator authorization response was received. Please try again." = "没有收到管理员授权响应，请重试。";
 "Administrator authorization did not complete. Confirm that this account has administrator privileges and try again." = "管理员授权未完成。请确认此账户有管理员权限后重试。";
 "The system blocked the administrator authorization request." = "系统拦截了管理员授权请求。";
+
+/* Wi-Fi health during a stream */
+"Wi-Fi stream: turning on the AWDL Stability Helper (Settings > Application) can remove periodic latency spikes." = "当前通过 Wi-Fi 串流：在 设置 > 应用 中打开 AWDL 稳定性助手，可消除周期性的延迟尖峰。";
+"Weak 6 GHz Wi-Fi signal (%ld dBm): expect a latency spike about every 20 s. Move closer to the router or use 80 MHz width." = "6 GHz Wi-Fi 信号较弱（%ld dBm）：约每 20 秒会出现一次延迟尖峰。请靠近路由器，或将信道宽度改为 80 MHz。";
+
+/* AWDL helpers of other builds */
+"Old AWDL Helper" = "旧版 AWDL 助手";
+"Old AWDL Helper detail" = "另一个 Moonlight 版本的 AWDL 助手仍已安装，并与当前助手同时运行。如不再使用该版本，请将其删除。";
+"AWDL Old Helper Remove Prompt" = "Moonlight 需要删除另一个 Moonlight 版本的 AWDL 助手。";

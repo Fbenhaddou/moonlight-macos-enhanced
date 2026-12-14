@@ -9,7 +9,10 @@
 // The session must be RUNNING on the host before /api/abr accepts a client.
 static const int64_t kStartDelaySeconds = 3;
 static const int kEnableRetryIntervalTicks = 5;
-static const int kMaxEnableAttempts = 10;
+// After this many attempts the retries slow down instead of stopping: the host answers 400 "No active streaming
+// session" while a session restarts (reconnect, resolution change) and accepts the client again later.
+static const int kFastEnableAttempts = 10;
+static const int kSlowEnableRetryIntervalTicks = 30;
 static const int kSummaryIntervalTicks = 10;
 static const NSTimeInterval kRequestTimeoutSec = 3;
 
@@ -28,6 +31,8 @@ static const int kAbsoluteMaxKbps = 150000;
 
     // Only touched on _queue.
     BOOL _stopped;
+    // Set on any thread by stop/stopForReconnect: a tick that is already waiting on the host does nothing more.
+    volatile int _cancelled;
     BOOL _serverEnabled;
     int _enableAttempts;
     int _ticksSinceEnableAttempt;
@@ -77,7 +82,29 @@ static const int kAbsoluteMaxKbps = 150000;
     [_statsLock unlock];
 }
 
+// Every controller that was started and not stopped, weakly. A controller of an earlier stream that nobody stopped
+// (a reconnect path that missed it, a stream window replaced by another) kept polling: three ran side by side after
+// reconnects in the 1.3.9 logs, each reporting its own stale stats.
+static NSHashTable<MLAdaptiveBitrateController *> *MLLiveAbrControllers(void) {
+    static NSHashTable *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = [NSHashTable weakObjectsHashTable]; });
+    return table;
+}
+
 - (void)start {
+    NSArray<MLAdaptiveBitrateController *> *others = nil;
+    NSHashTable *live = MLLiveAbrControllers();
+    @synchronized (live) {
+        others = live.allObjects;
+        [live addObject:self];
+    }
+    for (MLAdaptiveBitrateController *other in others) {
+        if (other != self && (self.hostKey.length == 0 || other.hostKey.length == 0 || [other.hostKey isEqualToString:self.hostKey])) {
+            Log(LOG_W, @"[abr] a controller of an earlier stream was still running; stopping it");
+            [other stopForReconnect];
+        }
+    }
     dispatch_async(_queue, ^{
         if (self->_timer != nil || self->_stopped) {
             return;
@@ -104,6 +131,19 @@ static const int kAbsoluteMaxKbps = 150000;
 }
 
 - (void)stop {
+    [self stopNotifyingHost:YES];
+}
+
+- (void)stopForReconnect {
+    [self stopNotifyingHost:NO];
+}
+
+- (void)stopNotifyingHost:(BOOL)notifyHost {
+    __atomic_store_n(&_cancelled, 1, __ATOMIC_RELEASE);
+    NSHashTable *live = MLLiveAbrControllers();
+    @synchronized (live) {
+        [live removeObject:self];
+    }
     dispatch_async(_queue, ^{
         if (self->_stopped) {
             return;
@@ -113,26 +153,30 @@ static const int kAbsoluteMaxKbps = 150000;
             dispatch_source_cancel(self->_timer);
             self->_timer = nil;
         }
-        if (self->_serverEnabled) {
+        if (self->_serverEnabled && notifyHost) {
             // Best effort; the session is usually already gone by now.
             NSInteger status = 0;
             [self->_http sunshineAPIRequestWithPath:@"/api/abr" method:@"POST" body:@{ @"enabled": @NO } timeout:2 httpStatus:&status];
             Log(LOG_I, @"[abr] disabled status=%ld lastBitrate=%dkbps initial=%dkbps", (long)status, self->_currentKbps, self->_initialKbps);
+        } else if (self->_serverEnabled) {
+            Log(LOG_I, @"[abr] stopped for reconnect lastBitrate=%dkbps initial=%dkbps (host not told)", self->_currentKbps, self->_initialKbps);
         }
         [self->_http invalidateSunshineAPISession];
     });
 }
 
+- (BOOL)isCancelled {
+    return __atomic_load_n(&_cancelled, __ATOMIC_ACQUIRE) != 0;
+}
+
 - (void)tick {
-    if (_stopped) {
+    if (_stopped || [self isCancelled]) {
         return;
     }
 
     if (!_serverEnabled) {
-        if (_enableAttempts >= kMaxEnableAttempts) {
-            return;
-        }
-        if (_enableAttempts > 0 && ++_ticksSinceEnableAttempt < kEnableRetryIntervalTicks) {
+        const int interval = _enableAttempts >= kFastEnableAttempts ? kSlowEnableRetryIntervalTicks : kEnableRetryIntervalTicks;
+        if (_enableAttempts > 0 && ++_ticksSinceEnableAttempt < interval) {
             return;
         }
         _ticksSinceEnableAttempt = 0;
@@ -159,6 +203,9 @@ static const int kAbsoluteMaxKbps = 150000;
         @"currentBitrate": @(_currentKbps),
     } timeout:kRequestTimeoutSec httpStatus:&status];
 
+    if ([self isCancelled]) {
+        return;
+    }
     if (status != 200) {
         NSString *error = [response[@"error"] isKindOfClass:[NSString class]] ? response[@"error"] : @"";
         Log(LOG_W, @"[abr] feedback failed status=%ld error=%@", (long)status, error);
@@ -196,6 +243,10 @@ static const int kAbsoluteMaxKbps = 150000;
         @"maxBitrate": @(_maxKbps),
     } timeout:kRequestTimeoutSec httpStatus:&status];
 
+    if ([self isCancelled]) {
+        // stopped while the request was out (a reconnect): the new stream's controller sets its own range
+        return;
+    }
     if (status == 200 && [response[@"success"] boolValue]) {
         _serverEnabled = YES;
         // The host may have lowered the range or the active bitrate to its own cap.
@@ -209,10 +260,13 @@ static const int kAbsoluteMaxKbps = 150000;
         return;
     }
 
-    Log(LOG_W, @"[abr] enable failed status=%ld attempt=%d/%d error=%@",
-        (long)status, _enableAttempts, kMaxEnableAttempts, response[@"error"]);
-    if (_enableAttempts >= kMaxEnableAttempts) {
-        Log(LOG_W, @"[abr] giving up; the bitrate stays fixed for this stream");
+    if (_enableAttempts <= kFastEnableAttempts || (_enableAttempts % 10) == 0) {
+        Log(LOG_W, @"[abr] enable failed status=%ld attempt=%d error=%@",
+            (long)status, _enableAttempts, response[@"error"]);
+    }
+    if (_enableAttempts == kFastEnableAttempts) {
+        Log(LOG_W, @"[abr] still not accepted after %d attempts; retrying every %ds for the rest of the stream",
+            kFastEnableAttempts, kSlowEnableRetryIntervalTicks);
     }
 }
 

@@ -70,6 +70,11 @@ public final class OverlayMetrics: NSObject {
   @objc public var clientCharging = false
   @objc public var clientTime = ""
   @objc public var noPayloadStreakSeconds = 0
+  /// The Wi-Fi link the stream runs over (MLWifiHealth): signal in dBm (0 = not on Wi-Fi or unknown), band text
+  /// ("6 GHz") and whether the signal is weak enough for the firmware to keep scanning for another access point.
+  @objc public var wifiRssi = 0
+  @objc public var wifiBand = ""
+  @objc public var wifiWeak = false
   @objc public var frozenStatsStreakSeconds = 0
   /// Render intervals over 100 ms that the client added itself (not a host that sent nothing), since the stream
   /// started; the stall figure and warning are built from the difference between ticks.
@@ -145,7 +150,7 @@ enum OverlayField: String, CaseIterable {
   case elapsed, route, quality, clock, battery
   case resolution, codec, chroma, hdr
   case fps, fpsReceived, fpsDecoded, onePercentLow
-  case streamLatency, rtt, loss, netLoss, fec, parity, jitter, bitrate
+  case streamLatency, rtt, loss, netLoss, fec, parity, jitter, bitrate, wifi
   case pacing, renderP99, stalls
   case pipeline, hostEncode, decode, queue
 
@@ -154,7 +159,7 @@ enum OverlayField: String, CaseIterable {
     case .elapsed, .route, .quality, .clock, .battery: return .session
     case .resolution, .codec, .chroma, .hdr: return .video
     case .fps, .fpsReceived, .fpsDecoded, .onePercentLow: return .rate
-    case .streamLatency, .rtt, .loss, .netLoss, .fec, .parity, .jitter, .bitrate: return .network
+    case .streamLatency, .rtt, .loss, .netLoss, .fec, .parity, .jitter, .bitrate, .wifi: return .network
     case .pacing, .renderP99, .stalls: return .present
     case .pipeline, .hostEncode, .decode, .queue: return .pipeline
     }
@@ -318,7 +323,7 @@ func overlaySlot(_ field: OverlayField, text: String, metrics m: OverlayMetrics)
   case .pipeline, .hostEncode, .decode, .queue: (base, decimals) = (2, 1)
   case .loss, .netLoss, .jitter, .pacing: (base, decimals) = (2, 1)
   case .stalls: (base, decimals) = (2, 0)
-  case .parity, .fec, .elapsed, .clock, .route, .quality, .resolution, .codec, .chroma, .hdr: return ""
+  case .parity, .fec, .elapsed, .clock, .route, .quality, .resolution, .codec, .chroma, .hdr, .wifi: return ""
   }
   let digits = max(base, m.slotDigits[field] ?? 0)
   return (text.hasPrefix("~") ? "~" : "") + String(repeating: "0", count: digits) + (decimals > 0 ? "." + String(repeating: "0", count: decimals) : "")
@@ -398,6 +403,13 @@ func overlayValueUnslotted(_ field: OverlayField, _ m: OverlayMetrics) -> Overla
     return OverlayValue(text: "\(m.blockParityPercent)", unit: "%  \(m.fecFeedbackMissing)/\(m.fecFeedbackData)")
   case .jitter: return OverlayValue(text: String(format: "%.1f", m.jitterMs), unit: "ms", level: lvl(m.jitterMs, high: 15, bad: 40))
   case .bitrate: return OverlayValue(text: String(format: "%.1f", m.bitrateMbps), unit: "Mbps")
+  case .wifi:
+    // not on Wi-Fi: no value, the field stays out of the line
+    guard m.wifiRssi != 0 else { return nil }
+    let unit = m.wifiBand.isEmpty ? "dBm" : "dBm · " + m.wifiBand
+    // weak: the firmware scans for another access point every ~20 s (each scan a latency spike); within 3 dB of it: amber
+    let near = m.wifiRssi <= (m.wifiBand == "6 GHz" ? -67 : -72)
+    return OverlayValue(text: "\(m.wifiRssi)", unit: unit, level: m.wifiWeak ? .bad : (near ? .high : .normal))
   case .pacing: return OverlayValue(text: String(format: "%.1f", m.pacingJitterMs), unit: "ms", level: lvl(m.pacingJitterMs, high: 3, bad: 8))
   case .renderP99:
     // The intervals the viewer saw, a host that sends only changed frames included: no colour of its own.

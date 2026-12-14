@@ -336,6 +336,13 @@ static const NSTimeInterval MLStatsOverlayRefreshIntervalSec = 0.5;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *inputDiagnosticsRearmDeferredReasons;
 @property (nonatomic) BOOL streamHealthSawPayload;
 @property (nonatomic) NSUInteger streamHealthNoPayloadStreak;
+// Wi-Fi health of the stream's link (MLWifiHealth): the last sample, the tick counter of the periodic log line,
+// whether this stream is counted by MLWifiHealth, and the one-time hints of this stream.
+@property (nonatomic, strong) MLWifiHealthSample *wifiLastSample;
+@property (nonatomic) NSUInteger wifiHealthTicks;
+@property (nonatomic) BOOL wifiHealthStarted;
+@property (nonatomic) BOOL wifiWeakSignalNoticeShown;
+@property (nonatomic) BOOL wifiAwdlHintChecked;
 @property (nonatomic) NSUInteger streamHealthNoDecodeStreak;
 @property (nonatomic) NSUInteger streamHealthNoRenderStreak;
 @property (nonatomic) NSUInteger streamHealthHighDropStreak;
@@ -910,6 +917,8 @@ static const NSTimeInterval MLStatsOverlayRefreshIntervalSec = 0.5;
 - (void)copyAllLogsToPasteboard;
 - (void)showReconnectOverlayWithMessage:(NSString *)message;
 - (void)startAdaptiveBitrateIfEnabled;
+- (void)pollWifiHealth;
+- (void)stopAdaptiveBitrateForReconnect;
 - (void)stopAdaptiveBitrate;
 - (void)hideReconnectOverlay;
 - (void)attemptReconnectWithReason:(NSString *)reason;

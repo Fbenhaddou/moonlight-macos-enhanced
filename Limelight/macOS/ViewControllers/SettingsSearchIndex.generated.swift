@@ -194,6 +194,7 @@ extension SettingsSearchIndex {
     SettingsSearchEntry(id: "keyboard/Mouse Tuning/Touch Input Method", pane: .keyboard, kind: .row, sectionKey: "Mouse Tuning", titleKey: "Touch Input Method", detailKey: nil, keywords: ["Native Multi-Touch", "Touchpad Mode", "Direct Tap"]),
     SettingsSearchEntry(id: "keyboard/Mouse Tuning/Open Control Center", pane: .keyboard, kind: .row, sectionKey: "Mouse Tuning", titleKey: "Open Control Center", detailKey: nil, keywords: ["Hold five fingers"]),
     SettingsSearchEntry(id: "keyboard/Shortcut Translation Rules/Shortcut Translation Rules", pane: .keyboard, kind: .section, sectionKey: "Shortcut Translation Rules", titleKey: "Shortcut Translation Rules", detailKey: nil, keywords: []),
+    SettingsSearchEntry(id: "keyboard/System Shortcut Pass-Through/System Shortcut Pass-Through", pane: .keyboard, kind: .section, sectionKey: "System Shortcut Pass-Through", titleKey: "System Shortcut Pass-Through", detailKey: nil, keywords: []),
     SettingsSearchEntry(id: "keyboard/Stream Shortcuts/Stream Shortcuts", pane: .keyboard, kind: .section, sectionKey: "Stream Shortcuts", titleKey: "Stream Shortcuts", detailKey: nil, keywords: []),
   ]
 
@@ -230,6 +231,8 @@ extension SettingsSearchIndex {
     SettingsSearchEntry(id: "app/Network Compatibility/Automatically Discover New Hosts", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "Automatically Discover New Hosts", detailKey: nil, keywords: []),
     SettingsSearchEntry(id: "app/Network Compatibility/Automatically Detect Tailscale", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "Automatically Detect Tailscale", detailKey: "Automatically Detect Tailscale detail", keywords: []),
     SettingsSearchEntry(id: "app/Network Compatibility/AWDL Stability Helper", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "AWDL Stability Helper", detailKey: "AWDL Stability Helper detail", keywords: []),
+    SettingsSearchEntry(id: "app/Network Compatibility/AWDL Helper Status", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "AWDL Helper Status", detailKey: nil, keywords: []),
+    SettingsSearchEntry(id: "app/Network Compatibility/Old AWDL Helper", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "Old AWDL Helper", detailKey: "Old AWDL Helper detail", keywords: ["Remove"]),
     SettingsSearchEntry(id: "app/Network Compatibility/Input Monitoring", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "Input Monitoring", detailKey: "Input Monitoring purpose", keywords: ["Open Settings"]),
     SettingsSearchEntry(id: "app/Network Compatibility/Microphone", pane: .app, kind: .row, sectionKey: "Network Compatibility", titleKey: "Microphone", detailKey: nil, keywords: ["Open Settings"]),
     SettingsSearchEntry(id: "app/Diagnostics/Recording Detail", pane: .app, kind: .row, sectionKey: "Diagnostics", titleKey: "Recording Detail", detailKey: "Recording Detail detail", keywords: ["Normal", "Detailed"]),

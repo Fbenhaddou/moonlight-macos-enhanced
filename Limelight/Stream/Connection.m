@@ -39,6 +39,7 @@
 #include "Limelight-internal.h"
 #include "DynamicHdr.h"
 #include "opus_multistream.h"
+#include "enet/time.h"  // ENET_TIME_DIFFERENCE (controlLastReceiveAgeMs)
 
 // Limelight-internal.h defines these as macros redirecting to
 // LiGetEffectiveConnectionContext()->xxx, which prevents direct
@@ -197,6 +198,7 @@ typedef NS_ENUM(NSInteger, MLAudioRendererBackend) {
 - (void)renderEnhancedSurroundPCMFrames:(UInt32)frameCount
                       toFloatBufferList:(AudioBufferList *)outputData;
 - (BOOL)enhancedRenderHoldsForFrameCount:(UInt32)frameCount;
+- (BOOL)directRenderHoldsForFrameCount:(UInt32)frameCount;
 - (BOOL)enhancedAudioWantsBinauralForChannelCount:(int)channelCount;
 - (void)updateEnhancedSpectrumTap;
 - (void)reconcileEnhancedRenderPathForGeneration:(int32_t)generation;
@@ -358,8 +360,13 @@ typedef NS_ENUM(NSInteger, MLAudioRendererBackend) {
     UInt32 _audioMaxPullFrames;
     uint64_t _enhancedRebufferCount;
     uint64_t _audioRingReportedRebuffers;
-    // Enhanced render thread only: YES while output is held back to build a buffer.
+    // Enhanced and direct render threads only: YES while output is held back to build a buffer.
     BOOL _enhancedHoldingForBuffer;
+    // Direct render thread only: consecutive callbacks that found the ring above its high-water mark, and how
+    // many whole entries were skipped to bring the latency back (a burst left the ring fuller than it needs to be).
+    UInt32 _directRingHighCallbacks;
+    uint64_t _audioRingTrims;
+    uint64_t _audioRingReportedTrims;
     // Written by the audio decode thread, read by the render callback.
     uint64_t _lastAudioSampleMs;
     BOOL _audioDecodeThreadPriorityRaised;
@@ -1030,6 +1037,8 @@ int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION originalOpusC
     conn->_audioMaxPullFrames = 0;
     conn->_enhancedRebufferCount = conn->_audioRingReportedRebuffers = 0;
     conn->_enhancedHoldingForBuffer = YES;
+    conn->_directRingHighCallbacks = 0;
+    conn->_audioRingTrims = conn->_audioRingReportedTrims = 0;
     
     // Initialize the circular buffer
     conn->_audioBufferWriteIndex = conn->_audioBufferReadIndex = 0;
@@ -1054,6 +1063,16 @@ int ArInit(int audioConfiguration, POPUS_MULTISTREAM_CONFIGURATION originalOpusC
         const int burstFrames = 2 * AUDIO_RENDER_SCRATCH_FRAMES + 1024;
         const int burstEntries = (burstFrames + opusConfig.samplesPerFrame - 1) / opusConfig.samplesPerFrame + 1;
         bufferedFramesTarget = MAX(bufferedFramesTarget, burstEntries);
+    }
+    if (conn->_audioOutputMode == MLAudioOutputModeDirect) {
+        // The direct output pulls whole device buffers (512 frames on built-in speakers) while the stream delivers
+        // 5 ms packets, and over Wi-Fi the packets come in bursts. A 55 ms ring overflowed in each burst and ran dry
+        // between them: fullDrops and underruns together, about ten a second (1.3.9 logs). The render side now keeps
+        // a cushion (directRenderHoldsForFrameCount) and trims a lasting surplus, so the ring can hold a burst on top
+        // of the cushion without adding latency: room for a 1024-frame pull, 20 ms of jitter and 80 ms of burst.
+        const int roomFrames = 2 * 1024 + 960 + 3840;
+        const int roomEntries = (roomFrames + opusConfig.samplesPerFrame - 1) / opusConfig.samplesPerFrame + 1;
+        bufferedFramesTarget = MAX(bufferedFramesTarget, roomEntries);
     }
     conn->_audioBufferEntries = MAX(2, bufferedFramesTarget + 1);
     conn->_audioCircularBuffer = malloc(conn->_audioBufferEntries * conn->_audioBufferStride * sizeof(short));
@@ -1344,11 +1363,14 @@ static void MLAudioRxReportStats(Connection *conn, uint64_t nowMs, BOOL force)
         conn->_audioRingReportedUnderruns = conn->_audioUnderrunCount;
         const uint64_t rebuffers = conn->_enhancedRebufferCount - conn->_audioRingReportedRebuffers;
         conn->_audioRingReportedRebuffers = conn->_enhancedRebufferCount;
-        if (ringDrops > 0 || underruns > 0 || rebuffers > 0) {
-            Log(LOG_W, @"[audio] ring since last report: fullDrops=%llu underruns=%llu rebuffers=%llu maxPull=%u frames ring=%d entries x %d frames backend=%@ (session totals fullDrops=%llu underruns=%llu)",
+        const uint64_t trims = conn->_audioRingTrims - conn->_audioRingReportedTrims;
+        conn->_audioRingReportedTrims = conn->_audioRingTrims;
+        if (ringDrops > 0 || underruns > 0 || rebuffers > 0 || trims > 0) {
+            Log(LOG_W, @"[audio] ring since last report: fullDrops=%llu underruns=%llu rebuffers=%llu trims=%llu maxPull=%u frames ring=%d entries x %d frames backend=%@ (session totals fullDrops=%llu underruns=%llu)",
                 (unsigned long long)ringDrops,
                 (unsigned long long)underruns,
                 (unsigned long long)rebuffers,
+                (unsigned long long)trims,
                 (unsigned int)conn->_audioMaxPullFrames,
                 conn->_audioBufferEntries,
                 conn->_audioSamplesPerFrame,
@@ -2434,6 +2456,66 @@ void ArDecodeAndPlaySample(char* sampleData, int sampleLength)
         return NO;
     }
     return YES;
+}
+
+// Render thread of the direct output. YES while the output plays silence to build its cushion; the ring is not
+// read then.
+//
+// The ring used to be read down to empty on every callback: with 512-frame pulls and 240-frame packets the level
+// before a pull hovered around one pull, so every late packet was an underrun (a gap), and every burst that
+// followed overflowed the ring (newest packets dropped). Hold until the ring holds one pull plus 20 ms, play on, and
+// build the cushion again when the ring runs empty while audio is still arriving. A level that stays above the
+// cushion plus 20 ms for half a second is a burst that never drained (or a host clock a little fast): skip one
+// whole entry to bring the latency back, at most one per callback.
+- (BOOL)directRenderHoldsForFrameCount:(UInt32)frameCount
+{
+    if (frameCount > _audioMaxPullFrames) {
+        _audioMaxPullFrames = frameCount;
+    }
+    if (_audioSamplesPerFrame <= 0 || _audioBufferEntries <= 2) {
+        return NO;
+    }
+
+    const UInt32 usableLimit = (UInt32)(_audioBufferEntries - 2) * (UInt32)_audioSamplesPerFrame;
+    const UInt32 wanted = MIN(_audioMaxPullFrames + 960, usableLimit);
+    UInt32 buffered = [self bufferedRingFrames];
+    const uint64_t lastSampleMs = __atomic_load_n(&_lastAudioSampleMs, __ATOMIC_RELAXED);
+    const BOOL audioArriving = lastSampleMs != 0 && LiGetMillis() - lastSampleMs <= 50;
+
+    if (!_enhancedHoldingForBuffer && buffered == 0 && audioArriving) {
+        _enhancedHoldingForBuffer = YES;
+        _enhancedRebufferCount++;
+    }
+    if (_enhancedHoldingForBuffer) {
+        // A stream that went quiet (the host sends nothing while nothing plays) must
+        // still get its last, shorter than the cushion, sound out.
+        const BOOL streamPaused = lastSampleMs != 0 && !audioArriving;
+        if (buffered >= wanted || (streamPaused && buffered > 0)) {
+            _enhancedHoldingForBuffer = NO;
+            _directRingHighCallbacks = 0;
+            return NO;
+        }
+        return YES;
+    }
+
+    const UInt32 highWater = wanted + 960;
+    if (buffered > highWater + (UInt32)_audioSamplesPerFrame) {
+        _directRingHighCallbacks++;
+        // half a second of callbacks above the mark
+        if ((uint64_t)_directRingHighCallbacks * frameCount >= 24000) {
+            __sync_synchronize();
+            _audioBufferReadIndex = (_audioBufferReadIndex + 1) % _audioBufferEntries;
+            _audioBufferReadFrameOffset = 0;
+            _audioRingTrims++;
+            buffered = [self bufferedRingFrames];
+            if (buffered <= highWater) {
+                _directRingHighCallbacks = 0;
+            }
+        }
+    } else {
+        _directRingHighCallbacks = 0;
+    }
+    return NO;
 }
 
 // Render thread. The binaural path: hands the stream's channels to the environment node, as
@@ -4011,9 +4093,14 @@ static OSStatus RenderDirectAudioUnit(void *inRefCon,
     UInt32 framesRemaining = inNumberFrames;
     UInt32 frameOffset = 0;
     BOOL interleaved = ioData->mNumberBuffers == 1 && conn->_audioRenderChannelCount > 1;
+    const BOOL hold = [conn directRenderHoldsForFrameCount:inNumberFrames];
     while (framesRemaining > 0) {
         UInt32 chunkFrames = MIN(framesRemaining, (UInt32)AUDIO_RENDER_SCRATCH_FRAMES);
-        [conn copyPCMFrames:chunkFrames toInterleavedBuffer:conn->_audioRenderScratchBuffer];
+        if (hold) {
+            memset(conn->_audioRenderScratchBuffer, 0, chunkFrames * (UInt32)MAX(conn->_channelCount, 0) * sizeof(short));
+        } else {
+            [conn copyPCMFrames:chunkFrames toInterleavedBuffer:conn->_audioRenderScratchBuffer];
+        }
 
         if (conn->_audioRenderChannelCount == conn->_channelCount) {
             if (interleaved) {
@@ -5081,6 +5168,44 @@ static void ConnectionForgetMainThreadContext(Connection *conn) {
     BOOL ok = LiGetEstimatedRttInfoCtx(&_connectionContext.controlContext, rtt, rttVariance) ? YES : NO;
     MLSessionGateLeave(&_controlGate);
     return ok;
+}
+
+- (int64_t)controlLastReceiveAgeMs {
+    if (!MLSessionGateEnter(&_controlGate)) {
+        return -1;
+    }
+    int64_t age = -1;
+    PML_CONTROL_STREAM_CONTEXT ctx = &_connectionContext.controlContext;
+    if (!ctx->stopping && ctx->client != NULL && ctx->peer != NULL) {
+        PltLockMutex(&ctx->enetMutex);
+        if (ctx->peer->state == ENET_PEER_STATE_CONNECTED && ctx->peer->lastReceiveTime != 0) {
+            age = (int64_t)ENET_TIME_DIFFERENCE(enet_time_get(), ctx->peer->lastReceiveTime);
+        }
+        PltUnlockMutex(&ctx->enetMutex);
+    }
+    MLSessionGateLeave(&_controlGate);
+    return age;
+}
+
+- (NSString *)streamRemoteAddressLiteral {
+    char text[INET6_ADDRSTRLEN] = {0};
+    const struct sockaddr_storage *addr = &_connectionContext.RemoteAddr;
+    if (addr->ss_family == AF_INET) {
+        if (inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, text, sizeof(text)) == NULL) {
+            return nil;
+        }
+    } else if (addr->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)addr;
+        if (sin6->sin6_scope_id != 0 || IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr)) {
+            return nil;
+        }
+        if (inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text)) == NULL) {
+            return nil;
+        }
+    } else {
+        return nil;
+    }
+    return text[0] != 0 ? [NSString stringWithUTF8String:text] : nil;
 }
 
 - (BOOL)hostDisplayHdrEnabled {
