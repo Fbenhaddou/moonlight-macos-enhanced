@@ -122,6 +122,10 @@ BOOL MLAppleDolbyVisionDirectSurfaceAvailable(unsigned int targetDisplayID);
 // returns NO / the not-connected code once the session is not started or -terminate ran.
 - (BOOL)requestIdrFrame;
 - (BOOL)getEstimatedRtt:(uint32_t *)rtt variance:(uint32_t *)rttVariance;
+// Milliseconds since the control channel (ENet) last received anything from the host, -1 when unknown
+// (not connected, no ENet, or the session is gone). ENet pings are acknowledged by the host, so this stays
+// small while the host is alive even when it sends no video (a static screen).
+- (int64_t)controlLastReceiveAgeMs;
 - (BOOL)hostDisplayHdrEnabled;
 - (int)negotiatedDynamicHdrFormat;
 - (int)negotiatedDynamicHdrFallback;

@@ -1281,7 +1281,35 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         }
     }
 
+    // A host with a static screen (nothing moves, no input) sends no video at all, which looks the same as a dead
+    // video path from here. Tell them apart before reconnecting: the control channel's ENet pings are acknowledged by
+    // a live host, and a broken path leaves partly received frames behind. A live control channel with no partial
+    // frames is a static screen; the IDR requests above keep asking for a picture. Only a stall that outlasts
+    // kPayloadStallStaticCapSec with a live host is treated as a stuck encoder.
+    static const int64_t kPayloadStallControlAliveMs = 3000;
+    static const NSUInteger kPayloadStallStaticCapSec = 120;
+    BOOL payloadStallLooksStatic = NO;
+    if (self.streamHealthNoPayloadStreak >= kPayloadStallReconnectThreshold && self.streamMan.connection) {
+        const int64_t controlAgeMs = [self.streamMan.connection controlLastReceiveAgeMs];
+        MLVideoDiagnosticSnapshot stallSnapshot;
+        const BOOL haveSnapshot = [self.streamMan.connection getVideoDiagnosticSnapshot:&stallSnapshot];
+        const BOOL controlAlive = controlAgeMs >= 0 && controlAgeMs < kPayloadStallControlAliveMs;
+        const BOOL noPartialFrames = haveSnapshot && stallSnapshot.videoPendingFecBlocks == 0;
+        payloadStallLooksStatic = controlAlive && noPartialFrames &&
+                                  self.streamHealthNoPayloadStreak < kPayloadStallStaticCapSec;
+        if (payloadStallLooksStatic &&
+            (self.streamHealthNoPayloadStreak == kPayloadStallReconnectThreshold || self.streamHealthNoPayloadStreak % 30 == 0)) {
+            Log(LOG_I, @"[diag] Payload stall %lus with a live control channel (last rx %lldms ago) and no partial frames: static screen, no reconnect",
+                (unsigned long)self.streamHealthNoPayloadStreak, (long long)controlAgeMs);
+        } else if (!payloadStallLooksStatic && self.streamHealthNoPayloadStreak == kPayloadStallReconnectThreshold) {
+            Log(LOG_W, @"[diag] Payload stall %lus: control last rx %lldms ago, pending FEC blocks %u: treating as a broken video path",
+                (unsigned long)self.streamHealthNoPayloadStreak, (long long)controlAgeMs,
+                haveSnapshot ? (unsigned int)stallSnapshot.videoPendingFecBlocks : 0u);
+        }
+    }
+
     if (self.streamHealthNoPayloadStreak >= kPayloadStallReconnectThreshold &&
+        !payloadStallLooksStatic &&
         self.shouldAttemptReconnect &&
         !self.reconnectInProgress &&
         !self.stopStreamInProgress &&

@@ -5083,6 +5083,23 @@ static void ConnectionForgetMainThreadContext(Connection *conn) {
     return ok;
 }
 
+- (int64_t)controlLastReceiveAgeMs {
+    if (!MLSessionGateEnter(&_controlGate)) {
+        return -1;
+    }
+    int64_t age = -1;
+    PML_CONTROL_STREAM_CONTEXT ctx = &_connectionContext.controlContext;
+    if (!ctx->stopping && ctx->client != NULL && ctx->peer != NULL) {
+        PltLockMutex(&ctx->enetMutex);
+        if (ctx->peer->state == ENET_PEER_STATE_CONNECTED && ctx->peer->lastReceiveTime != 0) {
+            age = (int64_t)ENET_TIME_DIFFERENCE(enet_time_get(), ctx->peer->lastReceiveTime);
+        }
+        PltUnlockMutex(&ctx->enetMutex);
+    }
+    MLSessionGateLeave(&_controlGate);
+    return age;
+}
+
 - (BOOL)hostDisplayHdrEnabled {
     return LiGetCurrentHostDisplayHdrModeCtx(&_connectionContext.controlContext) ? YES : NO;
 }
