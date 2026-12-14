@@ -52,8 +52,19 @@ cd "$WORK"
 if [ -n "${OPENSSL_TARBALL:-}" ]; then
   cp "$OPENSSL_TARBALL" openssl.tar.gz
 else
-  curl -fsSL --retry 3 --connect-timeout 30 --max-time 600 \
-    "https://github.com/openssl/openssl/releases/download/openssl-$VERSION/openssl-$VERSION.tar.gz" -o openssl.tar.gz
+  # No overall time limit: the tarball is ~53 MB and a 10-minute cap never finished at ~100 KB/s. A transfer that
+  # stalls (under 1 KB/s for 60 s) is cut and the next attempt resumes where it stopped (-C -).
+  url="https://github.com/openssl/openssl/releases/download/openssl-$VERSION/openssl-$VERSION.tar.gz"
+  attempt=1
+  until curl -fsSL --connect-timeout 30 --speed-limit 1024 --speed-time 60 -C - "$url" -o openssl.tar.gz; do
+    if [ "$attempt" -ge 8 ]; then
+      echo "OpenSSL download failed after $attempt attempts" >&2
+      exit 1
+    fi
+    attempt=$((attempt + 1))
+    echo "OpenSSL download interrupted; resuming (attempt $attempt)" >&2
+    sleep 5
+  done
 fi
 echo "$SHA256  openssl.tar.gz" | shasum -a 256 -c -
 tar -xzf openssl.tar.gz
