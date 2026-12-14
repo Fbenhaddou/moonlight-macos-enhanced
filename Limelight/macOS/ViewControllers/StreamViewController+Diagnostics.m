@@ -883,18 +883,68 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         [self.streamHealthTimer invalidate];
         self.streamHealthTimer = nil;
     }
+    if (self.wifiHealthStarted) {
+        self.wifiHealthStarted = NO;
+        [[MLWifiHealth shared] endStream];
+    }
+    self.wifiLastSample = nil;
 }
 
 - (void)startStreamHealthDiagnostics {
     [self stopStreamHealthDiagnostics];
     [self resetStreamHealthDiagnostics];
     Log(LOG_I, @"[diag] Stream health diagnostics started");
+    self.wifiHealthTicks = 0;
+    self.wifiWeakSignalNoticeShown = NO;
+    self.wifiAwdlHintChecked = NO;
+    if (!self.wifiHealthStarted) {
+        self.wifiHealthStarted = YES;
+        [[MLWifiHealth shared] beginStream];
+    }
     self.streamHealthTimer = [NSTimer timerWithTimeInterval:1.0
                                                      target:self
                                                    selector:@selector(pollStreamHealthDiagnostics:)
                                                    userInfo:nil
                                                     repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:self.streamHealthTimer forMode:NSRunLoopCommonModes];
+}
+
+// Main thread, once a second from the stream health timer. The stream's Wi-Fi link for the overlay, a log line every
+// 10 s with the scan and roam events of that interval, a warning on a weak 6 GHz link, and once per stream a hint when
+// the AWDL helper is off while the stream runs over Wi-Fi.
+- (void)pollWifiHealth {
+    NSString *streamAddress = [self.streamMan.connection streamRemoteAddressLiteral];
+    MLWifiHealthSample *sample = streamAddress.length > 0 ? [[MLWifiHealth shared] sampleForStreamAddress:streamAddress] : nil;
+    self.wifiLastSample = sample;
+    self.wifiHealthTicks += 1;
+
+    if (sample != nil && !self.wifiAwdlHintChecked) {
+        self.wifiAwdlHintChecked = YES;
+        Log(LOG_I, @"[wifi] stream runs over Wi-Fi: %@ awdlHelper=%@", sample.logDescription,
+            [SettingsClass awdlStabilityHelperEnabled] ? @"on" : @"off");
+        static NSString *const kAwdlHintCountKey = @"networkCompatibility.awdlHelperWifiHintCount";
+        NSInteger shown = [[NSUserDefaults standardUserDefaults] integerForKey:kAwdlHintCountKey];
+        if (![SettingsClass awdlStabilityHelperEnabled] && shown < 3) {
+            [[NSUserDefaults standardUserDefaults] setInteger:shown + 1 forKey:kAwdlHintCountKey];
+            [self showNotification:MLString(@"Wi-Fi stream: turning on the AWDL Stability Helper (Settings > Application) can remove periodic latency spikes.", nil)
+                        forSeconds:6.0];
+        }
+    }
+
+    if (sample != nil && (self.wifiHealthTicks % 10) == 0) {
+        NSInteger scans = 0, roams = 0;
+        [[MLWifiHealth shared] takeEventCounts:&scans roams:&roams];
+        Log(sample.isWeak || roams > 0 ? LOG_W : LOG_I, @"[wifi] %@ scans=%ld roams=%ld (last 10 s)%@",
+            sample.logDescription, (long)scans, (long)roams, sample.isWeak ? @" WEAK SIGNAL" : @"");
+    }
+
+    if (sample != nil && sample.isWeak && sample.is6GHz && !self.wifiWeakSignalNoticeShown) {
+        self.wifiWeakSignalNoticeShown = YES;
+        Log(LOG_W, @"[wifi] weak 6 GHz signal (%ld dBm): the Wi-Fi firmware scans for another access point about every 20 s, each scan a latency spike",
+            (long)sample.rssi);
+        [self showNotification:[NSString stringWithFormat:MLString(@"Weak 6 GHz Wi-Fi signal (%ld dBm): expect a latency spike about every 20 s. Move closer to the router or use 80 MHz width.", nil), (long)sample.rssi]
+                    forSeconds:6.0];
+    }
 }
 
 - (void)attemptAdaptiveMitigationForDropRate:(float)dropRate {
@@ -1143,6 +1193,7 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
         return;
     }
 
+    [self pollWifiHealth];
     [self publishPerformanceDiagnosticsSnapshot];
     [self pollClientSdrWhite];
     VideoStats stats = self.streamMan.connection.renderer.videoStats;
@@ -2080,6 +2131,12 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
     om.transportMs = transportOneWayMs;
     om.transportAvailable = hasTransportEstimate;
     om.noPayloadStreakSeconds = (NSInteger)self.streamHealthNoPayloadStreak;
+    MLWifiHealthSample *wifi = self.wifiLastSample;
+    if (wifi != nil) {
+        om.wifiRssi = wifi.rssi;
+        om.wifiBand = wifi.band;
+        om.wifiWeak = wifi.isWeak;
+    }
     om.frozenStatsStreakSeconds = (NSInteger)self.streamHealthFrozenStatsStreak;
     om.elapsedSeconds = self.streamStartDate ? [[NSDate date] timeIntervalSinceDate:self.streamStartDate] : -1;
     NSString *routeAddress = [self currentPreferredAddressForStatus];

@@ -1827,6 +1827,7 @@
 "ov.group.pipeline" = "Pipeline";
 "ov.field.elapsed" = "Duration";
 "ov.field.route" = "Route";
+"ov.field.wifi" = "Wi-Fi";
 "ov.field.quality" = "Quality";
 "ov.field.resolution" = "Resolution";
 "ov.field.codec" = "Codec";
@@ -2206,3 +2207,7 @@
 "No administrator authorization response was received. Please try again." = "No administrator authorization response was received. Please try again.";
 "Administrator authorization did not complete. Confirm that this account has administrator privileges and try again." = "Administrator authorization did not complete. Confirm that this account has administrator privileges and try again.";
 "The system blocked the administrator authorization request." = "The system blocked the administrator authorization request.";
+
+/* Wi-Fi health during a stream */
+"Wi-Fi stream: turning on the AWDL Stability Helper (Settings > Application) can remove periodic latency spikes." = "Wi-Fi stream: turning on the AWDL Stability Helper (Settings > Application) can remove periodic latency spikes.";
+"Weak 6 GHz Wi-Fi signal (%ld dBm): expect a latency spike about every 20 s. Move closer to the router or use 80 MHz width." = "Weak 6 GHz Wi-Fi signal (%ld dBm): expect a latency spike about every 20 s. Move closer to the router or use 80 MHz width.";

@@ -95,6 +95,7 @@ extension OverlayField {
     case .parity: return "shield"
     case .jitter: return "waveform.path.ecg"
     case .bitrate: return "arrow.down.right.and.arrow.up.left"
+    case .wifi: return "wifi"
     case .pacing: return "metronome"
     case .renderP99: return "chart.xyaxis.line"
     case .stalls: return "pause.circle"

@@ -1032,3 +1032,140 @@ private struct StreamHostRuntimeInfo {
     )
   }
 }
+
+// MARK: - Wi-Fi health during a stream
+
+/// The Wi-Fi link a stream runs over: signal, band, width, rate, and the scan / roam events of the interface.
+///
+/// Why (1.3.9 latency-spike diagnosis): on a weak 6 GHz link (−71 to −76 dBm) the Wi-Fi firmware ran a background
+/// roam scan every 20 s, each taking the radio off channel for 150–340 ms, and the stream stuttered every 20 s; at
+/// −56 to −65 dBm the scans stopped. None of that was visible in the app. The stats overlay and the diagnostics log
+/// now carry the link's state and the scan events, and a weak 6 GHz link gets a warning.
+///
+/// CoreWLAN: CWInterface rssiValue / noiseMeasurement / transmitRate / wlanChannel need no Location permission (SSID
+/// and BSSID do; they are not read). Events come from CWWiFiClient.startMonitoringEvent(with:) on a private queue.
+@objc(MLWifiHealthSample)
+public final class WifiHealthSample: NSObject {
+  @objc public let interfaceName: String
+  /// dBm; 0 when not associated
+  @objc public let rssi: Int
+  @objc public let noise: Int
+  @objc public let channel: Int
+  /// "2.4 GHz", "5 GHz", "6 GHz" or ""
+  @objc public let band: String
+  @objc public let widthMHz: Int
+  @objc public let txRateMbps: Double
+  @objc public let is6GHz: Bool
+
+  init(interfaceName: String, rssi: Int, noise: Int, channel: Int, band: String, widthMHz: Int, txRateMbps: Double, is6GHz: Bool) {
+    self.interfaceName = interfaceName
+    self.rssi = rssi
+    self.noise = noise
+    self.channel = channel
+    self.band = band
+    self.widthMHz = widthMHz
+    self.txRateMbps = txRateMbps
+    self.is6GHz = is6GHz
+  }
+
+  /// The signal is weak enough for the firmware to keep looking for a better access point (roam scans).
+  @objc public var isWeak: Bool { rssi != 0 && rssi <= (is6GHz ? -70 : -75) }
+
+  @objc public var logDescription: String {
+    String(format: "iface=%@ rssi=%d noise=%d band=%@ ch=%d width=%dMHz tx=%.0fMbps", interfaceName, rssi, noise,
+           band.isEmpty ? "?" : band.replacingOccurrences(of: " ", with: ""), channel, widthMHz, txRateMbps)
+  }
+}
+
+@objc(MLWifiHealth)
+public final class WifiHealth: NSObject, CWEventDelegate {
+  @objc public static let shared = WifiHealth()
+
+  private let lock = NSLock()
+  private var streams = 0
+  private var client: CWWiFiClient?
+  private var scanEvents = 0
+  private var roamEvents = 0
+  private var reportedScans = 0
+  private var reportedRoams = 0
+
+  /// A stream starts: scan and roam events are counted (and logged) until the last stream ends.
+  @objc public func beginStream() {
+    lock.lock(); defer { lock.unlock() }
+    streams += 1
+    guard streams == 1 else { return }
+    scanEvents = 0; roamEvents = 0; reportedScans = 0; reportedRoams = 0
+    let client = CWWiFiClient.shared()
+    client.delegate = self
+    do {
+      try client.startMonitoringEvent(with: .scanCacheUpdated)
+      try client.startMonitoringEvent(with: .bssidDidChange)
+    } catch {
+      LogMessage(LOG_W, "[wifi] event monitoring unavailable: \(error.localizedDescription)")
+    }
+    self.client = client
+  }
+
+  @objc public func endStream() {
+    lock.lock(); defer { lock.unlock() }
+    guard streams > 0 else { return }
+    streams -= 1
+    guard streams == 0, let client else { return }
+    try? client.stopMonitoringAllEvents()
+    if client.delegate === self { client.delegate = nil }
+    self.client = nil
+  }
+
+  /// Scan and roam events since the last call (for the periodic log line).
+  @objc public func takeEventCounts(_ scans: UnsafeMutablePointer<Int>, roams: UnsafeMutablePointer<Int>) {
+    lock.lock(); defer { lock.unlock() }
+    scans.pointee = scanEvents - reportedScans
+    roams.pointee = roamEvents - reportedRoams
+    reportedScans = scanEvents
+    reportedRoams = roamEvents
+  }
+
+  /// The Wi-Fi link that carries traffic to `address` (an IP literal), nil when that traffic does not go over Wi-Fi
+  /// or the interface is off. Cheap: no scan, no network traffic.
+  @objc public func sample(forStreamAddress address: String?) -> WifiHealthSample? {
+    guard let interface = CWWiFiClient.shared().interface(), interface.powerOn(),
+          let name = interface.interfaceName else { return nil }
+    if let address, !address.isEmpty {
+      guard let egress = Utils.outboundInterfaceName(forAddress: address, sourceAddress: nil), egress == name else { return nil }
+    }
+    let rssi = interface.rssiValue()
+    guard rssi != 0 else { return nil }
+    var channelNumber = 0, band = "", width = 0, is6 = false
+    if let channel = interface.wlanChannel() {
+      channelNumber = Int(channel.channelNumber)
+      // CWChannelBand.band6GHz is 3 (macOS 13 SDK); compared by value so the 12.0 deployment target builds
+      switch channel.channelBand.rawValue {
+      case 1: band = "2.4 GHz"
+      case 2: band = "5 GHz"
+      case 3: band = "6 GHz"; is6 = true
+      default: band = ""
+      }
+      switch channel.channelWidth {
+      case .width20MHz: width = 20
+      case .width40MHz: width = 40
+      case .width80MHz: width = 80
+      case .width160MHz: width = 160
+      default: width = 0
+      }
+    }
+    return WifiHealthSample(interfaceName: name, rssi: rssi, noise: interface.noiseMeasurement(), channel: channelNumber,
+                            band: band, widthMHz: width, txRateMbps: interface.transmitRate(), is6GHz: is6)
+  }
+
+  // MARK: CWEventDelegate (private CoreWLAN queue)
+
+  public func scanCacheUpdatedForWiFiInterface(withName interfaceName: String) {
+    lock.lock(); scanEvents += 1; let count = scanEvents; lock.unlock()
+    LogMessage(LOG_I, "[wifi] scan completed on \(interfaceName) during the stream (#\(count))")
+  }
+
+  public func bssidDidChangeForWiFiInterface(withName interfaceName: String) {
+    lock.lock(); roamEvents += 1; let count = roamEvents; lock.unlock()
+    LogMessage(LOG_W, "[wifi] access point changed (roam) on \(interfaceName) during the stream (#\(count))")
+  }
+}
