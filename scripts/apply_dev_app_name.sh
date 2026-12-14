@@ -11,6 +11,8 @@ fi
 
 resources="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
 for strings in "$resources"/*.lproj/InfoPlist.strings(N); do
+  # The copied .strings are UTF-16 text (OpenStep), which plutil cannot write back; make them binary first.
+  /usr/bin/plutil -convert binary1 "$strings"
   /usr/bin/plutil -replace CFBundleDisplayName -string "$name" "$strings"
   /usr/bin/plutil -replace CFBundleName -string "$name" "$strings"
 done
