@@ -5100,6 +5100,27 @@ static void ConnectionForgetMainThreadContext(Connection *conn) {
     return age;
 }
 
+- (NSString *)streamRemoteAddressLiteral {
+    char text[INET6_ADDRSTRLEN] = {0};
+    const struct sockaddr_storage *addr = &_connectionContext.RemoteAddr;
+    if (addr->ss_family == AF_INET) {
+        if (inet_ntop(AF_INET, &((const struct sockaddr_in *)addr)->sin_addr, text, sizeof(text)) == NULL) {
+            return nil;
+        }
+    } else if (addr->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)addr;
+        if (sin6->sin6_scope_id != 0 || IN6_IS_ADDR_LINKLOCAL(&sin6->sin6_addr)) {
+            return nil;
+        }
+        if (inet_ntop(AF_INET6, &sin6->sin6_addr, text, sizeof(text)) == NULL) {
+            return nil;
+        }
+    } else {
+        return nil;
+    }
+    return text[0] != 0 ? [NSString stringWithUTF8String:text] : nil;
+}
+
 - (BOOL)hostDisplayHdrEnabled {
     return LiGetCurrentHostDisplayHdrModeCtx(&_connectionContext.controlContext) ? YES : NO;
 }

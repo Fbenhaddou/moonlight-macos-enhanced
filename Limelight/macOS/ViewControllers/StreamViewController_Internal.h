@@ -910,6 +910,7 @@ static const NSTimeInterval MLStatsOverlayRefreshIntervalSec = 0.5;
 - (void)copyAllLogsToPasteboard;
 - (void)showReconnectOverlayWithMessage:(NSString *)message;
 - (void)startAdaptiveBitrateIfEnabled;
+- (void)stopAdaptiveBitrateForReconnect;
 - (void)stopAdaptiveBitrate;
 - (void)hideReconnectOverlay;
 - (void)attemptReconnectWithReason:(NSString *)reason;

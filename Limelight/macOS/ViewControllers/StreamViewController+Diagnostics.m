@@ -959,14 +959,28 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
 }
 
 - (void)startAdaptiveBitrateIfEnabled {
-    [self stopAdaptiveBitrate];
+    // a controller left from the previous stream must not tell the host "disable": that would reach this new session
+    [self stopAdaptiveBitrateForReconnect];
 
     StreamConfiguration *config = self.streamMan.streamConfiguration;
     if (config == nil || !config.enableAdaptiveBitrate) {
         return;
     }
 
-    HttpManager *hMan = [[HttpManager alloc] initWithHost:config.host uniqueId:[IdManager getUniqueId] serverCert:config.serverCert];
+    // The host finds the session of an /api/abr request by the request's source address, which must be the stream's
+    // own peer address. A name (Sheep.local) or a second address of the host can be reached over another route or
+    // address family than the stream, and the host then answers 400 "No active streaming session for this client".
+    // Ask the address the stream connected to, on the port the configured address carries.
+    NSString *abrHost = config.host;
+    NSString *streamAddress = [self.streamMan.connection streamRemoteAddressLiteral];
+    if (streamAddress.length > 0) {
+        NSString *configuredPort = nil;
+        [Utils parseAddress:config.host intoHost:nil andPort:&configuredPort];
+        NSString *literal = [streamAddress containsString:@":"] ? [NSString stringWithFormat:@"[%@]", streamAddress] : streamAddress;
+        abrHost = configuredPort.length > 0 ? [NSString stringWithFormat:@"%@:%@", literal, configuredPort] : literal;
+    }
+    Log(LOG_I, @"[abr] host address for /api/abr: %@ (stream configured with %@)", abrHost, config.host);
+    HttpManager *hMan = [[HttpManager alloc] initWithHost:abrHost uniqueId:[IdManager getUniqueId] serverCert:config.serverCert];
     self.adaptiveBitrateController = [[MLAdaptiveBitrateController alloc] initWithHttpManager:hMan
                                                                            initialBitrateKbps:config.bitRate
                                                                                   ceilingKbps:config.probedBitrateCeilingKbps];
@@ -975,6 +989,11 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
 
 - (void)stopAdaptiveBitrate {
     [self.adaptiveBitrateController stop];
+    self.adaptiveBitrateController = nil;
+}
+
+- (void)stopAdaptiveBitrateForReconnect {
+    [self.adaptiveBitrateController stopForReconnect];
     self.adaptiveBitrateController = nil;
 }
 
@@ -1841,6 +1860,9 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
     }
 
     Log(LOG_I, @"[diag] Reconnect requested: reason=%@", reason ?: @"unknown");
+    // The old stream's ABR loop must end here: it outlived reconnects (the old connection's termination callback does
+    // not come), raced the new stream's loop and re-applied the old range to the new session.
+    [self stopAdaptiveBitrateForReconnect];
     self.reconnectAttemptCount += 1;
     NSString *msg = [NSString stringWithFormat:MLString(@"Reconnecting… (%ld)", nil), (long)self.reconnectAttemptCount];
     [self showReconnectOverlayWithMessage:msg];
