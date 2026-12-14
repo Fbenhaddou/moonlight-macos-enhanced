@@ -82,7 +82,29 @@ static const int kAbsoluteMaxKbps = 150000;
     [_statsLock unlock];
 }
 
+// Every controller that was started and not stopped, weakly. A controller of an earlier stream that nobody stopped
+// (a reconnect path that missed it, a stream window replaced by another) kept polling: three ran side by side after
+// reconnects in the 1.3.9 logs, each reporting its own stale stats.
+static NSHashTable<MLAdaptiveBitrateController *> *MLLiveAbrControllers(void) {
+    static NSHashTable *table;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = [NSHashTable weakObjectsHashTable]; });
+    return table;
+}
+
 - (void)start {
+    NSArray<MLAdaptiveBitrateController *> *others = nil;
+    NSHashTable *live = MLLiveAbrControllers();
+    @synchronized (live) {
+        others = live.allObjects;
+        [live addObject:self];
+    }
+    for (MLAdaptiveBitrateController *other in others) {
+        if (other != self && (self.hostKey.length == 0 || other.hostKey.length == 0 || [other.hostKey isEqualToString:self.hostKey])) {
+            Log(LOG_W, @"[abr] a controller of an earlier stream was still running; stopping it");
+            [other stopForReconnect];
+        }
+    }
     dispatch_async(_queue, ^{
         if (self->_timer != nil || self->_stopped) {
             return;
@@ -118,6 +140,10 @@ static const int kAbsoluteMaxKbps = 150000;
 
 - (void)stopNotifyingHost:(BOOL)notifyHost {
     __atomic_store_n(&_cancelled, 1, __ATOMIC_RELEASE);
+    NSHashTable *live = MLLiveAbrControllers();
+    @synchronized (live) {
+        [live removeObject:self];
+    }
     dispatch_async(_queue, ^{
         if (self->_stopped) {
             return;

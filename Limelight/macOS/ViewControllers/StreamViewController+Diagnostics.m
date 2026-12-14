@@ -1034,6 +1034,7 @@ static NSString *MLDynamicHdrFallbackDisplayName(int fallback) {
     self.adaptiveBitrateController = [[MLAdaptiveBitrateController alloc] initWithHttpManager:hMan
                                                                            initialBitrateKbps:config.bitRate
                                                                                   ceilingKbps:config.probedBitrateCeilingKbps];
+    self.adaptiveBitrateController.hostKey = self.app.host.uuid ?: @"";
     [self.adaptiveBitrateController start];
 }
 

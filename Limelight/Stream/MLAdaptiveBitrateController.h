@@ -18,6 +18,10 @@
                  initialBitrateKbps:(int)initialBitrateKbps
                         ceilingKbps:(int)ceilingKbps;
 
+// The host this controller talks to (its uuid). -start stops every other running controller with the same key:
+// the host matches /api/abr requests by client address, so only one controller per host may run. Set before -start.
+@property (nonatomic, copy) NSString *hostKey;
+
 - (void)start;
 // Stops the controller and tells the host to turn ABR off for this client.
 - (void)stop;
