@@ -1,18 +1,18 @@
 # Developing next to the installed app
 
-Debug builds are **Moonlight Dev**, a separate app from the Moonlight Enhanced you use every day:
+Debug builds are **MoonlightDev** (`MoonlightDev.app`), a separate app from the Moonlight Enhanced you use every day:
 
 | | Installed (Release) | Xcode Debug build |
 |---|---|---|
 | Bundle id | `std.skyhua.MoonlightMacEnhanced` | `std.skyhua.MoonlightMacEnhanced.dev` |
-| Name in Dock / menu bar | MoonlightEnhanced | Moonlight Dev |
+| App / name in Dock | MoonlightEnhanced.app | MoonlightDev.app |
 | Hosts, pairing identity, icons | `~/Library/Application Support/Moonlight` | `~/Library/Application Support/Moonlight Dev` |
 | Logs | `~/Library/Logs/Moonlight` | `~/Library/Logs/Moonlight Dev` |
 | Settings (UserDefaults) | its own domain | its own domain |
 | Sparkle updates | on | off (no public key) |
 | AWDL helper label | `…MoonlightMacEnhanced.AwdlPrivilegedHelper` | `…MoonlightMacEnhanced.dev.AwdlPrivilegedHelper` |
 
-Both can run at the same time. Pair Moonlight Dev with your PC once; it has its own client certificate.
+Both can run at the same time. Pair MoonlightDev with your PC once; it has its own client certificate.
 Neither app offers to remove the other's AWDL helper.
 
 ## Day to day
