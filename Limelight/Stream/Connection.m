@@ -39,6 +39,7 @@
 #include "Limelight-internal.h"
 #include "DynamicHdr.h"
 #include "opus_multistream.h"
+#include "enet/time.h"  // ENET_TIME_DIFFERENCE (controlLastReceiveAgeMs)
 
 // Limelight-internal.h defines these as macros redirecting to
 // LiGetEffectiveConnectionContext()->xxx, which prevents direct
