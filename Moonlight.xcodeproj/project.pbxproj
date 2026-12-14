@@ -417,6 +417,7 @@
 				4C7E0A761FECBFFD00684411 /* Sources */,
 				4C7E0A771FECBFFD00684411 /* Frameworks */,
 				4C7E0A781FECBFFD00684411 /* Resources */,
+				F10000010000000000000001 /* Apply Dev App Name */,
 				A4C4E0012E8A100000A1B001 /* Build AWDL Privileged Helper */,
 				B7C4E0012E8A100000A1B002 /* Build Remote USB Helper */,
 				A428584B2D50682400E39078 /* Embed Frameworks */,
@@ -629,6 +630,25 @@
 			shellPath = /bin/zsh;
 			shellScript = "\"${SRCROOT}/scripts/build_awdl_privileged_helper.sh\"\n";
 		};
+		F10000010000000000000001 /* Apply Dev App Name */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Apply Dev App Name";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/zsh;
+			shellScript = "\"${SRCROOT}/scripts/apply_dev_app_name.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -766,6 +786,7 @@
 				// the installed app without touching it. No Sparkle key, so a dev build never updates itself to a release.
 				ML_APP_DATA_FOLDER = "Moonlight Dev";
 				ML_APP_DISPLAY_NAME = "$(PRODUCT_NAME)";
+				ML_LOCALIZED_APP_NAME_OVERRIDE = "$(PRODUCT_NAME)";
 				PRODUCT_BUNDLE_IDENTIFIER = std.skyhua.MoonlightMacEnhanced.dev;
 				// The Swift module (and MoonlightEnhanced-Swift.h) keeps its name whatever the product is called.
 				PRODUCT_MODULE_NAME = MoonlightEnhanced;
