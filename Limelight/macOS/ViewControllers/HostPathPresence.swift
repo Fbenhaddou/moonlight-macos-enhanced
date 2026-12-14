@@ -72,6 +72,15 @@ public final class HostPathSignals: NSObject {
     NotificationCenter.default.addObserver(forName: DiscoveryPreference.changedNotification, object: nil, queue: nil) { [weak self] _ in
       self?.queue.async { self?.reconcileBrowser() }
     }
+    // A launch or a stream owns the link: the browse stops with it and comes back once the app is quiet again
+    // (an open _nvstream browse is what kept wifip2pd from idling AWDL during a stream: "Service leaked - Skipping AWDL
+    // disable ... Browse: _nvstream").
+    NetworkQuiet.onQuiet("presence-browser") { [weak self] in
+      self?.queue.async { self?.reconcileBrowser() }
+    }
+    NetworkQuiet.onIdle("presence-browser") { [weak self] in
+      self?.queue.async { self?.reconcileBrowser() }
+    }
     let monitor = NWPathMonitor()
     monitor.pathUpdateHandler = { [weak self] _ in
       self?.bump()
@@ -114,18 +123,25 @@ public final class HostPathSignals: NSObject {
     }
   }
 
-  /// Starts or cancels the Bonjour browser to match the switch. Runs on `queue` only. With the switch off the app sends no
-  /// mDNS query for presence; the path monitor and the probes keep working, they are unicast.
+  /// Starts or cancels the Bonjour browser to match the switch and the stream. Runs on `queue` only. With the switch off,
+  /// or while a launch is pending or a stream is open (NetworkQuiet), the app sends no mDNS query for presence; the path
+  /// monitor and the probes keep working, they are unicast.
   private func reconcileBrowser() {
     let enabled = DiscoveryPreference.isEnabled()
-    if !enabled {
+    let quiet = NetworkQuiet.isQuiet
+    if !enabled || quiet {
+      if browser != nil && quiet {
+        LogMessage(LOG_I, "[net-quiet] presence browse (_nvstream) paused: a launch or stream owns the network")
+      }
       browser?.cancel()
       browser = nil
       return
     }
     guard browser == nil else { return }
     let parameters = NWParameters.tcp
-    parameters.includePeerToPeer = true
+    // Infrastructure Wi-Fi and Ethernet only: a Sunshine host never advertises over AWDL, and a peer-to-peer browse
+    // keeps the AWDL interface up (radio time away from the Wi-Fi channel the stream uses).
+    parameters.includePeerToPeer = false
     let browser = NWBrowser(for: .bonjour(type: "_nvstream._tcp", domain: nil), using: parameters)
     browser.browseResultsChangedHandler = { [weak self] _, _ in
       self?.bump()

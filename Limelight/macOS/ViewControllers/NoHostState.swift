@@ -70,6 +70,10 @@ final class NoHostLocalNetworkProbe: ObservableObject {
       observer = NotificationCenter.default.addObserver(forName: DiscoveryPreference.changedNotification, object: nil, queue: .main) { [weak self] _ in
         self?.reconcile()
       }
+      // no browse while a launch or a stream owns the network (same rule as the presence browser)
+      let hookName = "nohost-probe-\(ObjectIdentifier(self).hashValue)"
+      NetworkQuiet.onQuiet(hookName) { [weak self] in DispatchQueue.main.async { self?.reconcile() } }
+      NetworkQuiet.onIdle(hookName) { [weak self] in DispatchQueue.main.async { self?.reconcile() } }
     }
   }
 
@@ -79,6 +83,11 @@ final class NoHostLocalNetworkProbe: ObservableObject {
   }
 
   private func reconcile() {
+    if NetworkQuiet.isQuiet {
+      browser?.cancel()
+      browser = nil
+      return
+    }
     if DiscoveryPreference.isEnabled() {
       if browser == nil { start() }
     } else {

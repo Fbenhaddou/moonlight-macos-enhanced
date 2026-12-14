@@ -1343,6 +1343,10 @@ enum DeckProbe {
   /// Starts a probe if none ran for this address in the last 8 s.
   static func request(host: String, address: String, using probe: ((String, Double, @escaping (NSNumber?) -> Void) -> Void)?) {
     guard let probe else { return }
+    // A launch is pending or a stream is open: no background probe (a probe of a "<name>.local" address is an mDNS
+    // lookup, which brought AWDL back up every redraw of the host page during a stream). The chips ask again when the
+    // page redraws after the stream.
+    if NetworkQuiet.isQuiet { return }
     let key = host + "|" + DeckProbe.endpointKey(address)
     lock.lock()
     if running.contains(key) || (lastTry[key].map { Date().timeIntervalSince($0) < 8 } ?? false) { lock.unlock(); return }
